@@ -117,6 +117,81 @@ fn info_fragment_flags_bound_complete_tail_entries() -> Result<(), Box<dyn std::
     Ok(())
 }
 
+/// Builds a record with one data subrecord followed by a localized name.
+fn record_with_name(
+    signature: &[u8; 4],
+    subrecord: &[u8; 4],
+    payload: &[u8],
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut data = test_record_bytes(signature, subrecord, payload);
+    data.extend_from_slice(b"FULL\x07\0Before\0");
+    let size = u32::try_from(data.len() - 24)?;
+    data[4..8].copy_from_slice(&size.to_le_bytes());
+    Ok(data)
+}
+
+/// Decodes the one-byte CELL flags of vanilla Skyrim.esm and keeps the byte on editing.
+#[test]
+fn cell_one_byte_flags_decode_and_stay_verbatim() -> Result<(), Box<dyn std::error::Error>> {
+    // given
+    let flags = |signature: [u8; 4]| {
+        context(
+            signature,
+            *b"DATA",
+            payload_test_node(
+                2,
+                "TEST/0:Data/payload",
+                SchemaNodeKind::Primitive {
+                    primitive: PrimitiveType::Flags {
+                        integer: IntegerType {
+                            width: 2,
+                            signed: false,
+                            byte_order: ByteOrder::LittleEndian,
+                        },
+                        bits: vec![
+                            (0, "Is Interior Cell".to_owned()),
+                            (1, "Has Water".to_owned()),
+                        ],
+                    },
+                },
+            ),
+        )
+    };
+    let cell = flags(*b"CELL")?;
+    let short = record_with_name(b"CELL", b"DATA", &[0x02])?;
+    let full = record_with_name(b"CELL", b"DATA", &[0x02, 0x00])?;
+    let other = record_with_name(b"WRLD", b"DATA", &[0x02])?;
+
+    // when
+    let short = Record::parse_header(&mut SliceCursor::new(&short), &GameContext::sse())?;
+    let full = Record::parse_header(&mut SliceCursor::new(&full), &GameContext::sse())?;
+    let other = Record::parse_header(&mut SliceCursor::new(&other), &GameContext::sse())?;
+    let decoded = cell.view(&short, false)?.fields()?;
+    let mut editor = cell.edit(&short, false)?;
+    editor.set(
+        "TEST/1:Name",
+        0,
+        &OwnedFieldValue::String("After".to_owned()),
+    )?;
+    let changed = editor.into_writable_record();
+
+    // then
+    assert!(
+        matches!(&decoded[0].value, FieldValue::Flags { value: 2, .. }),
+        "{:?}",
+        decoded[0].value
+    );
+    assert!(matches!(
+        cell.view(&full, false)?.fields()?[0].value,
+        FieldValue::Flags { value: 2, .. }
+    ));
+    assert_eq!(changed.subrecords[0].data, [0x02]);
+    assert_eq!(changed.subrecords[1].data, b"After\0");
+    // Only the exact CELL/DATA layout is relaxed.
+    assert!(flags(*b"WRLD")?.view(&other, false)?.fields().is_err());
+    Ok(())
+}
+
 fn context(
     signature: [u8; 4],
     subrecord: [u8; 4],

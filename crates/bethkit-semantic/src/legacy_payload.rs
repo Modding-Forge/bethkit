@@ -95,6 +95,71 @@ pub(crate) fn fixed_string_terminator(node: &SchemaNode, data: &[u8]) -> bool {
         && data.last() == Some(&0))
 }
 
+/// Resolves a known legacy payload layout without changing source bytes.
+///
+/// Decoding and editing use the returned definition for the source payload;
+/// the editor retains untouched subrecords verbatim, so the legacy bytes stay.
+///
+/// # Arguments
+///
+/// * `record` - Containing record signature.
+/// * `subrecord` - Source subrecord signature.
+/// * `node` - Declared modern payload definition.
+/// * `length` - Actual source payload byte length.
+///
+/// # Returns
+///
+/// A compatible payload definition only for an exact recognized legacy layout.
+pub(crate) fn legacy_layout(
+    record: Signature,
+    subrecord: Signature,
+    node: &SchemaNode,
+    length: usize,
+) -> Option<SchemaNode> {
+    weapon_critical_data(record, subrecord, node, length)
+        .or_else(|| cell_one_byte_flags(record, subrecord, node, length))
+}
+
+/// Resolves one-byte CELL flags, which 331 cells of vanilla `Skyrim.esm` store.
+///
+/// xEdit declares the field as `itU16` on purpose although it "can be itU8"
+/// (`wbDefinitionsTES5.pas`). Every flag of the one-byte form lies in the low
+/// byte, so narrowing the declared definition keeps the values' meaning.
+///
+/// # Arguments
+///
+/// * `record` - Containing record signature.
+/// * `subrecord` - Source subrecord signature.
+/// * `node` - Declared two-byte flags definition.
+/// * `length` - Actual source payload byte length.
+///
+/// # Returns
+///
+/// The declared definition narrowed to one byte, only for a one-byte
+/// `CELL`/`DATA` payload declared as a two-byte integer or flags field.
+fn cell_one_byte_flags(
+    record: Signature,
+    subrecord: Signature,
+    node: &SchemaNode,
+    length: usize,
+) -> Option<SchemaNode> {
+    if record != Signature(*b"CELL") || subrecord != Signature(*b"DATA") || length != 1 {
+        return None;
+    }
+    let mut legacy = node.clone();
+    let SchemaNodeKind::Primitive {
+        primitive: PrimitiveType::Integer { integer } | PrimitiveType::Flags { integer, .. },
+    } = &mut legacy.kind
+    else {
+        return None;
+    };
+    if integer.width != 2 {
+        return None;
+    }
+    integer.width = 1;
+    Some(legacy)
+}
+
 /// Resolves the known legacy critical-data layout without changing source bytes.
 ///
 /// # Arguments
@@ -107,7 +172,7 @@ pub(crate) fn fixed_string_terminator(node: &SchemaNode, data: &[u8]) -> bool {
 /// # Returns
 ///
 /// A compatible payload definition only for the exact recognized legacy layout.
-pub(crate) fn weapon_critical_data(
+fn weapon_critical_data(
     record: Signature,
     subrecord: Signature,
     node: &SchemaNode,
