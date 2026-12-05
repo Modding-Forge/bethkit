@@ -334,7 +334,7 @@ impl<'context, 'record> RecordView<'context, 'record> {
                         unreachable!("definition was filtered to subrecord nodes");
                     };
                     let data: &'record [u8] = subrecord.as_bytes();
-                    let legacy = crate::legacy_payload::weapon_critical_data(
+                    let legacy = crate::legacy_payload::legacy_layout(
                         self.record.header.signature,
                         subrecord.signature,
                         payload,

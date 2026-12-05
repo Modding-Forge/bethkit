@@ -742,7 +742,7 @@ impl RecordEditor {
     ) -> Result<Vec<u8>> {
         let source = source_subrecord_index.and_then(|index| source_record.subrecords.get(index));
         let legacy = source.and_then(|subrecord| {
-            crate::legacy_payload::weapon_critical_data(
+            crate::legacy_payload::legacy_layout(
                 source_record.signature,
                 subrecord.signature,
                 node,
@@ -777,7 +777,7 @@ impl RecordEditor {
         source_subrecord_index
             .and_then(|index| source_record.subrecords.get(index))
             .and_then(|subrecord| {
-                crate::legacy_payload::weapon_critical_data(
+                crate::legacy_payload::legacy_layout(
                     source_record.signature,
                     subrecord.signature,
                     node,
