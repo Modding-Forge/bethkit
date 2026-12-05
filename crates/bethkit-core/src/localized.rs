@@ -128,27 +128,23 @@ pub fn localized_subrecords(record_sig: Signature) -> &'static [Signature] {
 /// Routes a `(record, subrecord)` pair to the [`StringFileKind`] used for
 /// its lookup.
 ///
-/// Defaults to [`StringFileKind::Strings`]; long descriptions and dialogue
-/// text live in `.DLSTRINGS` and `.ILSTRINGS` respectively.
+/// Follows xEdit's `TwbLocalizationHandler.LocalizedValueDecider`:
+/// `DESC` lives in `.DLSTRINGS` except in `LSCR`, `CNAM` of `QUST` and `BOOK`
+/// lives in `.DLSTRINGS`, every `INFO` string except `RNAM` lives in
+/// `.ILSTRINGS`, and everything else lives in `.STRINGS`.
 pub fn resolve_string_kind(record_sig: Signature, subrecord_sig: Signature) -> StringFileKind {
     const DESC: Signature = Signature(*b"DESC");
     const CNAM: Signature = Signature(*b"CNAM");
-    const DNAM: Signature = Signature(*b"DNAM");
-    const ITXT: Signature = Signature(*b"ITXT");
-    const NAM1: Signature = Signature(*b"NAM1");
     const RNAM: Signature = Signature(*b"RNAM");
     const BOOK: Signature = Signature(*b"BOOK");
     const QUST: Signature = Signature(*b"QUST");
-    const MGEF: Signature = Signature(*b"MGEF");
-    const MESG: Signature = Signature(*b"MESG");
     const INFO: Signature = Signature(*b"INFO");
+    const LSCR: Signature = Signature(*b"LSCR");
 
-    if subrecord_sig == DESC {
-        return StringFileKind::DLStrings;
-    }
     match (record_sig, subrecord_sig) {
-        (BOOK, CNAM) | (QUST, CNAM) | (MGEF, DNAM) | (MESG, ITXT) => StringFileKind::DLStrings,
-        (INFO, NAM1) | (INFO, RNAM) => StringFileKind::ILStrings,
+        (record, DESC) if record != LSCR => StringFileKind::DLStrings,
+        (QUST | BOOK, CNAM) => StringFileKind::DLStrings,
+        (INFO, subrecord) if subrecord != RNAM => StringFileKind::ILStrings,
         _ => StringFileKind::Strings,
     }
 }
@@ -472,27 +468,25 @@ mod tests {
         Ok(())
     }
 
-    /// Verifies file-kind routing for the most common cases.
+    /// Verifies every branch of xEdit's string table rule.
     #[test]
-    fn resolve_string_kind_routes_correctly() -> std::result::Result<(), Box<dyn std::error::Error>>
-    {
+    fn resolve_string_kind_follows_xedit() -> std::result::Result<(), Box<dyn std::error::Error>> {
         // given
-        let npc: Signature = Signature(*b"NPC_");
-        let book: Signature = Signature(*b"BOOK");
-        let info: Signature = Signature(*b"INFO");
-        let mgef: Signature = Signature(*b"MGEF");
-        let full: Signature = Signature(*b"FULL");
-        let desc: Signature = Signature(*b"DESC");
-        let cnam: Signature = Signature(*b"CNAM");
-        let dnam: Signature = Signature(*b"DNAM");
-        let nam1: Signature = Signature(*b"NAM1");
+        let kind = |record: &[u8; 4], subrecord: &[u8; 4]| {
+            resolve_string_kind(Signature(*record), Signature(*subrecord))
+        };
 
-        // when / then
-        assert_eq!(resolve_string_kind(npc, full), StringFileKind::Strings);
-        assert_eq!(resolve_string_kind(npc, desc), StringFileKind::DLStrings);
-        assert_eq!(resolve_string_kind(book, cnam), StringFileKind::DLStrings);
-        assert_eq!(resolve_string_kind(mgef, dnam), StringFileKind::DLStrings);
-        assert_eq!(resolve_string_kind(info, nam1), StringFileKind::ILStrings);
+        // then
+        assert_eq!(kind(b"NPC_", b"FULL"), StringFileKind::Strings);
+        assert_eq!(kind(b"NPC_", b"DESC"), StringFileKind::DLStrings);
+        assert_eq!(kind(b"LSCR", b"DESC"), StringFileKind::Strings);
+        assert_eq!(kind(b"BOOK", b"CNAM"), StringFileKind::DLStrings);
+        assert_eq!(kind(b"QUST", b"CNAM"), StringFileKind::DLStrings);
+        assert_eq!(kind(b"INFO", b"NAM1"), StringFileKind::ILStrings);
+        assert_eq!(kind(b"INFO", b"RNAM"), StringFileKind::Strings);
+        assert_eq!(kind(b"MGEF", b"DNAM"), StringFileKind::Strings);
+        assert_eq!(kind(b"MESG", b"ITXT"), StringFileKind::Strings);
+        assert_eq!(kind(b"MESG", b"CNAM"), StringFileKind::Strings);
         Ok(())
     }
 

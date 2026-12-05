@@ -4,7 +4,7 @@
 use std::ffi::c_char;
 
 use bethkit_core::{resolve_string_kind, Signature, StringFileKind};
-use bethkit_schema::{PrimitiveType, SchemaNode, SchemaNodeKind, SchemaRegistry};
+use bethkit_schema::{ConflictPriority, PrimitiveType, SchemaNode, SchemaNodeKind, SchemaRegistry};
 use bethkit_semantic::{
     schema_hash_hex, structure_hash, Field, FieldAddress, FieldOrigin, FieldValue,
     InlineStringCodec, InlineStringEncoding, OwnedFieldValue, ValueSelection, ValueStep,
@@ -147,6 +147,7 @@ fn snapshot_document(
                 subrecord_signature: field.subrecord_signature,
                 localized,
                 origin,
+                ignored: is_ignored(node),
             };
             let value = if strings_only {
                 wire_strings(&field.value, &address, node, &context)?
@@ -231,6 +232,7 @@ pub(super) fn string_rows(
             subrecord_signature: field.subrecord_signature,
             localized,
             origin: origin_name(field.origin),
+            ignored: is_ignored(node),
         };
         if let Some(value) = wire_strings(&field.value, &address, node, &context) {
             flatten_strings(value, &mut rows);
@@ -396,6 +398,9 @@ struct WireContext<'a> {
     subrecord_signature: Signature,
     localized: bool,
     origin: &'a str,
+    /// The field's schema node has xEdit conflict priority `Ignore`, which marks
+    /// unused data such as `SNDR FNAM`; its strings are never translatable.
+    ignored: bool,
 }
 
 fn selected_payload_node<'a>(
@@ -453,6 +458,11 @@ fn payload_node<'a>(
         }
     }
     node
+}
+
+/// Returns `true` if xEdit marks the field's data as ignored.
+fn is_ignored(node: Option<&SchemaNode>) -> bool {
+    node.is_some_and(|node| node.conflict_priority == ConflictPriority::Ignore)
 }
 
 fn is_translatable(node: &SchemaNode) -> bool {
@@ -555,7 +565,7 @@ fn wire_strings(
             }
             json!({"kind":"array","items":items})
         }
-        _ if node.is_some_and(is_translatable) => {
+        _ if !context.ignored && node.is_some_and(is_translatable) => {
             return Some(wire_value(value, address, node, context));
         }
         _ => return None,
@@ -575,7 +585,7 @@ fn wire_value(
 ) -> Value {
     let signature = Signature(address.record_signature);
     let node = node.map(|node| selected_payload_node(context, address, node));
-    let translatable = node.is_some_and(is_translatable);
+    let translatable = !context.ignored && node.is_some_and(is_translatable);
     let string_table = (translatable && context.localized).then(|| {
         match resolve_string_kind(signature, context.subrecord_signature) {
             StringFileKind::Strings => "strings",
